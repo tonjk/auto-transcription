@@ -10,3 +10,5 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 # OS
 .DS_Store
+# Logs
+backend/logs/*

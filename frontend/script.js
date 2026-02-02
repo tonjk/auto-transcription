@@ -93,29 +93,58 @@ copyButton.addEventListener('click', copyToClipboard);
 function toggleRecording() {
     if (isRecording) {
         recognition.stop();
-        stopRecordingState();
+        // stopRecordingState is called by recognition.onend effectively
     } else {
-        // Clear previous session if starting new? 
-        // Or append? Let's clear for cleaner "session" feel or keep?
-        // Usually users expect clear on new recording or append. 
-        // Let's keep previous text if they hit record again, so we don't wipe it out accidentally.
-        // Wait, 'finalTranscript' variable holds the state.
+        // Clear previous session for a fresh start
+        finalTranscript = '';
+        transcriptionBox.innerHTML = '';
         
-        // If the box is empty/placeholder, clear finalTranscript
-        if (transcriptionBox.innerText.trim() === "Your text will appear here...") {
-             finalTranscript = '';
-        }
-
         recognition.start();
     }
 }
 
-function stopRecordingState() {
+async function stopRecordingState() {
+    const textToLog = finalTranscript.trim();
+    
     isRecording = false;
     recordButton.classList.remove('recording');
     micIcon.className = "fa-solid fa-microphone";
     statusText.textContent = "Tap to Speak";
     statusText.style.color = "var(--text-primary)";
+
+    // Send to backend if there's content
+    if (textToLog) {
+        await sendLogToBackend(textToLog);
+    }
+}
+
+async function sendLogToBackend(text) {
+    try {
+        const response = await fetch('/api/log', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ text: text })
+        });
+        
+        const data = await response.json();
+        console.log("Logged to backend:", data);
+        
+        // Show a temporary "Saved" status
+        const originalStatus = statusText.textContent;
+        statusText.textContent = "✓ Saved to logs";
+        statusText.style.color = "#10b981";
+        setTimeout(() => {
+            if (!isRecording) {
+                statusText.textContent = originalStatus;
+                statusText.style.color = "var(--text-primary)";
+            }
+        }, 2000);
+
+    } catch (err) {
+        console.error("Failed to log to backend:", err);
+    }
 }
 
 function copyToClipboard() {
