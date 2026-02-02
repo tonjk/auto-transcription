@@ -236,6 +236,11 @@ header p {
   font-style: italic;
 }
 
+.interim {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+
 /* Scrollbar */
 .transcription-box::-webkit-scrollbar {
   width: 6px;

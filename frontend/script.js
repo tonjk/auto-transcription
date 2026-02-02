@@ -4,201 +4,118 @@ const transcriptionBox = document.getElementById('transcriptionBox');
 const copyButton = document.getElementById('copyButton');
 const micIcon = recordButton.querySelector('i');
 
-let audioContext;
-let recorder;
-let input;
+let recognition;
 let isRecording = false;
+let finalTranscript = '';
 
-// Check browser support
-if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    statusText.textContent = "Browser not supported";
-    statusText.style.color = "#ef4444";
-    recordButton.disabled = true;
-}
+// Check browser support for Web Speech API
+if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = 'th-TH'; // Thai language
 
-recordButton.addEventListener('click', toggleRecording);
-copyButton.addEventListener('click', copyToClipboard);
-
-async function toggleRecording() {
-    if (!isRecording) {
-        startRecording();
-    } else {
-        stopRecording();
-    }
-}
-
-async function startRecording() {
-    try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        
-        audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        input = audioContext.createMediaStreamSource(stream);
-        
-        // Use a ScriptProcessorNode to simulate recording (deprecated but widely supported without separate file)
-        // Buffer size 4096, 1 input channel, 1 output channel
-        recorder = audioContext.createScriptProcessor(4096, 1, 1);
-        
-        let audioData = [];
-        
-        recorder.onaudioprocess = (e) => {
-            if (!isRecording) return;
-            const channelData = e.inputBuffer.getChannelData(0);
-            audioData.push(new Float32Array(channelData));
-        };
-        
-        input.connect(recorder);
-        recorder.connect(audioContext.destination);
-
-        // UI Updates
+    recognition.onstart = () => {
         isRecording = true;
         recordButton.classList.add('recording');
         micIcon.className = "fa-solid fa-stop";
         statusText.textContent = "Listening...";
         statusText.style.color = "#ef4444";
         
+        // If placeholder exists, clear it
         if (transcriptionBox.querySelector('.placeholder')) {
             transcriptionBox.innerHTML = '';
         }
+    };
 
-        // Store references to stop later
-        window.currentStream = stream;
-        window.currentAudioData = audioData;
-
-    } catch (err) {
-        console.error("Error accessing microphone:", err);
-        statusText.textContent = "Mic Access Denied";
+    recognition.onerror = (event) => {
+        console.error("Speech recognition error", event.error);
+        statusText.textContent = "Error: " + event.error;
         statusText.style.color = "#ef4444";
-    }
-}
+        stopRecordingState();
+    };
 
-function stopRecording() {
-    isRecording = false;
-    
-    // Stop microphone access
-    if (window.currentStream) {
-        window.currentStream.getTracks().forEach(track => track.stop());
-    }
-    
-    // Disconnect nodes
-    if (input) input.disconnect();
-    if (recorder) recorder.disconnect();
-    
-    // Process audio data
-    const audioData = window.currentAudioData;
-    if (audioData && audioData.length > 0) {
-        const wavBlob = encodeWAV(audioData, audioContext.sampleRate);
-        sendAudioToBackend(wavBlob);
-    }
-    
-    // UI Updates
-    recordButton.classList.remove('recording');
-    micIcon.className = "fa-solid fa-microphone";
-    statusText.textContent = "Processing...";
-    statusText.style.color = "#fbbf24";
-}
+    recognition.onend = () => {
+        if (isRecording) {
+            // connection closed automatically, maybe restart?
+            // For now, let's just stop the UI state unless we want 'always listening'
+            // check if it was stopped manually or not
+            // implementation choice: if user didn't click stop, we could restart
+            // But usually 'onend' means it's done. 
+            // We'll update the UI to stopped state.
+             stopRecordingState();
+        }
+    };
 
+    recognition.onresult = (event) => {
+        let interimTranscript = '';
 
-// --- WAV Encoding Helpers ---
-
-function encodeWAV(audioBuffers, sampleRate) {
-    const bufferLength = audioBuffers.length * audioBuffers[0].length;
-    const buffer = new Float32Array(bufferLength);
-    let offset = 0;
-    
-    // Flatten
-    for (let i = 0; i < audioBuffers.length; i++) {
-        buffer.set(audioBuffers[i], offset);
-        offset += audioBuffers[i].length;
-    }
-    
-    // Downsample if needed (optional, keeping it simple for now)
-    // Convert to 16-bit PCM
-    const wavBuffer = new ArrayBuffer(44 + buffer.length * 2);
-    const view = new DataView(wavBuffer);
-    
-    // RIFF chunk descriptor
-    writeString(view, 0, 'RIFF');
-    view.setUint32(4, 36 + buffer.length * 2, true);
-    writeString(view, 8, 'WAVE');
-    
-    // fmt sub-chunk
-    writeString(view, 12, 'fmt ');
-    view.setUint32(16, 16, true); // Subchunk1Size (16 for PCM)
-    view.setUint16(20, 1, true); // AudioFormat (1 for PCM)
-    view.setUint16(22, 1, true); // NumChannels (1 for Mono)
-    view.setUint32(24, sampleRate, true); // SampleRate
-    view.setUint32(28, sampleRate * 2, true); // ByteRate (SampleRate * NumChannels * BitsPerSample/8)
-    view.setUint16(32, 2, true); // BlockAlign (NumChannels * BitsPerSample/8)
-    view.setUint16(34, 16, true); // BitsPerSample
-    
-    // data sub-chunk
-    writeString(view, 36, 'data');
-    view.setUint32(40, buffer.length * 2, true);
-    
-    // Write PCM samples
-    floatTo16BitPCM(view, 44, buffer);
-    
-    return new Blob([view], { type: 'audio/wav' });
-}
-
-function floatTo16BitPCM(output, offset, input) {
-    for (let i = 0; i < input.length; i++, offset += 2) {
-        let s = Math.max(-1, Math.min(1, input[i]));
-        s = s < 0 ? s * 0x8000 : s * 0x7FFF;
-        output.setInt16(offset, s, true);
-    }
-}
-
-function writeString(view, offset, string) {
-    for (let i = 0; i < string.length; i++) {
-        view.setUint8(offset + i, string.charCodeAt(i));
-    }
-}
-
-
-async function sendAudioToBackend(blob) {
-    const formData = new FormData();
-    formData.append("file", blob, "recording.wav");
-
-    const loadingP = document.createElement('p');
-    loadingP.className = 'loading-dots';
-    loadingP.textContent = 'Transcribing';
-    transcriptionBox.appendChild(loadingP);
-    transcriptionBox.scrollTop = transcriptionBox.scrollHeight;
-
-    try {
-        const response = await fetch('http://localhost:8000/transcribe', {
-            method: 'POST',
-            body: formData
-        });
-
-        if (!response.ok) {
-            throw new Error(`Server error: ${response.status}`);
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+                finalTranscript += event.results[i][0].transcript;
+            } else {
+                interimTranscript += event.results[i][0].transcript;
+            }
         }
 
-        const data = await response.json();
+        // Update UI
+        // We render final transcript + interim
+        transcriptionBox.innerHTML = '';
         
-        transcriptionBox.removeChild(loadingP);
-        
-        const resultP = document.createElement('p');
-        resultP.textContent = data.transcription;
-        transcriptionBox.appendChild(resultP);
-        
-        statusText.textContent = "Tap to Speak";
-        statusText.style.color = "var(--text-primary)";
+        if (finalTranscript) {
+            const finalP = document.createElement('span');
+            finalP.textContent = finalTranscript;
+            transcriptionBox.appendChild(finalP);
+        }
 
-    } catch (error) {
-        console.error("Upload failed", error);
-        transcriptionBox.removeChild(loadingP);
+        if (interimTranscript) {
+            const interimSpan = document.createElement('span');
+            interimSpan.className = 'interim';
+            interimSpan.textContent = interimTranscript;
+            transcriptionBox.appendChild(interimSpan);
+        }
         
-        const errorP = document.createElement('p');
-        errorP.style.color = "#ef4444";
-        errorP.textContent = "Error: Could not transcribe audio. Check backend connection.";
-        transcriptionBox.appendChild(errorP);
+        // Auto scroll to bottom
+        transcriptionBox.scrollTop = transcriptionBox.scrollHeight;
+    };
+
+} else {
+    statusText.textContent = "Browser not supported";
+    statusText.style.color = "#ef4444";
+    recordButton.disabled = true;
+    console.log("Web Speech API not supported");
+}
+
+recordButton.addEventListener('click', toggleRecording);
+copyButton.addEventListener('click', copyToClipboard);
+
+function toggleRecording() {
+    if (isRecording) {
+        recognition.stop();
+        stopRecordingState();
+    } else {
+        // Clear previous session if starting new? 
+        // Or append? Let's clear for cleaner "session" feel or keep?
+        // Usually users expect clear on new recording or append. 
+        // Let's keep previous text if they hit record again, so we don't wipe it out accidentally.
+        // Wait, 'finalTranscript' variable holds the state.
         
-        statusText.textContent = "Error";
-        statusText.style.color = "#ef4444";
+        // If the box is empty/placeholder, clear finalTranscript
+        if (transcriptionBox.innerText.trim() === "Your text will appear here...") {
+             finalTranscript = '';
+        }
+
+        recognition.start();
     }
+}
+
+function stopRecordingState() {
+    isRecording = false;
+    recordButton.classList.remove('recording');
+    micIcon.className = "fa-solid fa-microphone";
+    statusText.textContent = "Tap to Speak";
+    statusText.style.color = "var(--text-primary)";
 }
 
 function copyToClipboard() {

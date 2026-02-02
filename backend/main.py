@@ -1,9 +1,7 @@
 import os
-import speech_recognition as sr
-from fastapi import FastAPI, File, UploadFile, HTTPException
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-import shutil
-import uuid
 
 app = FastAPI()
 
@@ -16,57 +14,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-UPLOAD_DIR = "uploads"
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+# Get the absolute path to the frontend directory
+# Assuming this file is in backend/ and frontend/ is a sibling directory
+current_dir = os.path.dirname(os.path.abspath(__file__))
+frontend_path = os.path.join(current_dir, "..", "frontend")
 
-def transcribe_audio(file_path, language="th-TH"):
-    r = sr.Recognizer()
-    try:
-        # Load audio file (must be WAV/AIFF/FLAC)
-        with sr.AudioFile(file_path) as source:
-            # Record the audio from the file
-            audio_data = r.record(source)
-            # Transcribe
-            text = r.recognize_google(audio_data, language=language)
-            return text
-    except sr.UnknownValueError:
-        return ""  # Retrieve empty string if nothing recognized
-    except sr.RequestError as e:
-        return f"API Error: {e}"
-    except ValueError as e:
-         return f"Audio format error: {e}"
-    except Exception as e:
-        return f"Error: {e}"
+# Serve the frontend directory
+# 'html=True' allows serving index.html automatically at the root URL
+if os.path.exists(frontend_path):
+    app.mount("/", StaticFiles(directory=frontend_path, html=True), name="frontend")
+else:
+    print(f"Warning: Frontend directory not found at {frontend_path}")
 
-@app.post("/transcribe")
-async def transcribe(file: UploadFile = File(...)):
-    # Generate unique filename with .wav extension (frontend sends wav)
-    filename = f"{uuid.uuid4()}.wav"
-    file_path = os.path.join(UPLOAD_DIR, filename)
-    
-    try:
-        # Save uploaded file directly
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        
-        # Transcribe directly without conversion
-        transcription = transcribe_audio(file_path, language="th-TH")
-        
-        if not transcription:
-            transcription = "(No speech detected)"
-            
-        return {"transcription": transcription}
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        # Cleanup
-        if os.path.exists(file_path):
-            try:
-                os.remove(file_path)
-            except:
-                pass
-
-@app.get("/")
-def read_root():
-    return {"message": "Thai Voice Transcription API is running"}
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "message": "Thai Voice Transcription App is running"}
